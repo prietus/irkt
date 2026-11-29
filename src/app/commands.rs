@@ -141,7 +141,8 @@ impl App {
                     highlight: false,
                     reply_to: None,
                     ts_iso: None,
-                });
+                    fmt: Vec::new(),
+                }.formatted());
             }
             "notice" => {
                 let Some((target, text)) = rest.split_once(char::is_whitespace) else {
@@ -179,7 +180,8 @@ impl App {
                         highlight: false,
                         reply_to: None,
                         ts_iso: None,
-                    });
+                        fmt: Vec::new(),
+                    }.formatted());
                 }
             }
             "query" | "q" => {
@@ -213,7 +215,8 @@ impl App {
                     highlight: false,
                     reply_to: None,
                     ts_iso: None,
-                });
+                    fmt: Vec::new(),
+                }.formatted());
             }
             "nick" => {
                 if rest.is_empty() {

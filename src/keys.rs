@@ -35,6 +35,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('w') if ctrl => delete_word(app),
         KeyCode::Char('a') if ctrl => app.cursor = 0,
         KeyCode::Char('e') if ctrl => app.cursor = app.input.len(),
+        // Formatting codes, inserted at the cursor like any other character.
+        // The same code again switches the style back off. Terminals without
+        // the kitty keyboard protocol report Ctrl+] as Ctrl+5 and Ctrl+_ (or
+        // Ctrl+/) as Ctrl+7, and can't tell Ctrl+I from Tab.
+        KeyCode::Char('b') if ctrl => insert_char(app, crate::format::BOLD),
+        KeyCode::Char('i' | ']' | '5') if ctrl => insert_char(app, crate::format::ITALIC),
+        KeyCode::Char('_' | '7' | '/') if ctrl => insert_char(app, crate::format::UNDERLINE),
+        KeyCode::Char('k') if ctrl => insert_char(app, crate::format::COLOR),
+        KeyCode::Char('r') if ctrl => insert_char(app, crate::format::REVERSE),
+        KeyCode::Char('o') if ctrl => insert_char(app, crate::format::RESET),
         KeyCode::Char('b') if alt => app.show_sidebar = !app.show_sidebar,
         KeyCode::Char('m') if alt => app.show_members = !app.show_members,
         KeyCode::Char('s') if alt => app.spell_fix(),
@@ -60,10 +70,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                 }
             }
         }
-        KeyCode::Char(c) => {
-            app.input.insert(app.cursor, c);
-            app.cursor += c.len_utf8();
-        }
+        KeyCode::Char(c) => insert_char(app, c),
         KeyCode::Backspace => {
             if app.cursor > 0 {
                 let prev = prev_boundary(&app.input, app.cursor);
@@ -206,6 +213,11 @@ pub(crate) fn scroll(app: &mut App, delta: i32) {
         let new = (buf.scroll as i32 + delta).clamp(0, max as i32);
         buf.scroll = new as usize;
     }
+}
+
+fn insert_char(app: &mut App, c: char) {
+    app.input.insert(app.cursor, c);
+    app.cursor += c.len_utf8();
 }
 
 fn prev_boundary(s: &str, i: usize) -> usize {

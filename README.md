@@ -110,6 +110,9 @@ Add more `[[network]]` blocks to connect to multiple networks.
 | `Alt+B` / `Alt+M` | toggle sidebar / member list |
 | `Ctrl+A` / `Ctrl+E` | start / end of line |
 | `Ctrl+U` / `Ctrl+W` | clear line / delete word |
+| `Ctrl+B` / `Ctrl+]` / `Ctrl+_` | bold / italic / underline (press again to switch it off) |
+| `Ctrl+K` | color: follow with a number 0-98, or `fg,bg` (e.g. `Ctrl+K` `4,1`) |
+| `Ctrl+R` / `Ctrl+O` | reverse video / reset all formatting |
 | `Ctrl+C` | quit |
 
 ## Commands

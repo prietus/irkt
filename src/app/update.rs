@@ -205,7 +205,8 @@ impl App {
                     highlight: false,
                     reply_to: None,
                     ts_iso: meta.server_time_iso,
-                };
+                    fmt: Vec::new(),
+                }.formatted();
                 // Server notices land in the status buffer.
                 self.push_to(ni, 0, line);
             }
@@ -228,6 +229,7 @@ impl App {
                         highlight: true,
                         reply_to: None,
                         ts_iso: meta.server_time_iso,
+                        fmt: Vec::new(),
                     };
                     self.push_to(ni, 0, line);
                 } else {
@@ -297,6 +299,7 @@ impl App {
                         highlight: false,
                         reply_to: None,
                         ts_iso: None,
+                        fmt: Vec::new(),
                     };
                     net.buffers[bi].push(line);
                 }
@@ -332,6 +335,7 @@ impl App {
                         highlight: false,
                         reply_to: None,
                         ts_iso: None,
+                        fmt: Vec::new(),
                     });
                 }
             }
@@ -363,6 +367,7 @@ impl App {
                             highlight: false,
                             reply_to: None,
                             ts_iso: None,
+                            fmt: Vec::new(),
                         });
                     }
                 }
@@ -406,6 +411,7 @@ impl App {
                         highlight: false,
                         reply_to: None,
                         ts_iso: None,
+                        fmt: Vec::new(),
                     });
                 }
             }
@@ -613,6 +619,11 @@ impl App {
         meta: &MsgMeta,
         action: bool,
     ) {
+        // The body arrives with its mIRC formatting. Everything below (mention
+        // matching, echo reconciliation, notifications) works on the plain
+        // text; the formatting rides along on the line for the renderer.
+        let (plain, fmt) = crate::format::parse(body);
+        let body = plain.as_str();
         // An ignored sender's lines are kept but hidden when rendered, so
         // `/ignore del` brings them back. They never count, notify, or open a
         // new conversation.
@@ -693,6 +704,7 @@ impl App {
             highlight,
             reply_to,
             ts_iso: meta.server_time_iso.clone(),
+            fmt,
         };
         // Replayed history (an open `chathistory` batch): stage it for a
         // chronological prepend when the batch closes, deduped by msgid. It must
@@ -1141,7 +1153,7 @@ impl App {
         if self.networks[ni].caps.iter().any(|c| c == "echo-message") {
             self.networks[ni]
                 .pending_replies
-                .push((target.to_lowercase(), text.clone(), parent.clone()));
+                .push((target.to_lowercase(), crate::format::strip(&text), parent.clone()));
         }
         // Optimistic local echo, always (see send_message); the echo-message
         // copy reconciles into this line rather than duplicating it.
@@ -1155,7 +1167,8 @@ impl App {
             highlight: false,
             reply_to: Some(parent),
             ts_iso: None,
-        });
+            fmt: Vec::new(),
+        }.formatted());
         // Drop the selection once we've replied.
         if let Some(b) = self.active_buffer_mut() {
             b.selection = None;
@@ -1189,7 +1202,8 @@ impl App {
             highlight: false,
             reply_to: None,
             ts_iso: None,
-        });
+            fmt: Vec::new(),
+        }.formatted());
     }
 
     /// React with `emoji` to the selected message (or the last one if none is
@@ -1595,6 +1609,39 @@ mod tests {
     // enter (optimistic echo); the server's echo then adopts that line — filling
     // in msgid and server time — instead of rendering a duplicate.
     #[test]
+    fn formatted_messages_keep_plain_text_and_reconcile_with_their_echo() {
+        let mut app = test_app();
+        app.networks[0].caps = vec!["echo-message".into()];
+        let bi = app.networks[0].ensure_buffer("#c", BufferKind::Channel);
+        app.active = ActiveBuffer { net: 0, buf: bi };
+
+        // Typed with a bold code: sent raw, shown plain with the style attached.
+        app.input = "\x02hola\x02 a todos".into();
+        app.submit_input();
+        // The echo comes back with the same codes and adopts the local line.
+        app.apply_event(0, Event::Privmsg {
+            target: "#c".into(),
+            nick: "me".into(),
+            body: "\x02hola\x02 a todos".into(),
+            meta: MsgMeta { msgid: Some("m1".into()), ..MsgMeta::default() },
+        });
+        // A mention wrapped in color codes still matches our nick.
+        app.apply_event(0, Event::Privmsg {
+            target: "#c".into(),
+            nick: "bob".into(),
+            body: "\x034me\x03: ping".into(),
+            meta: MsgMeta::default(),
+        });
+        let buf = &app.networks[0].buffers[bi];
+        assert_eq!(buf.lines.len(), 2, "echo reconciled, not duplicated");
+        assert_eq!(buf.lines[0].text, "hola a todos");
+        assert_eq!(buf.lines[0].msgid.as_deref(), Some("m1"));
+        assert!(buf.lines[0].fmt[0].1.bold);
+        assert_eq!(buf.lines[1].text, "me: ping");
+        assert!(buf.lines[1].highlight);
+    }
+
+    #[test]
     fn own_message_renders_immediately_and_echo_reconciles() {
         let mut app = test_app();
         app.networks[0].caps = vec!["echo-message".into()];
@@ -1930,7 +1977,7 @@ mod tests {
         let bi = app.networks[0].ensure_buffer("#rust", BufferKind::Channel);
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "question?".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "question?".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
 
@@ -1971,7 +2018,7 @@ mod tests {
         for id in ["p1", "p2"] {
             app.networks[0].buffers[bi].push(Line {
                 time: String::new(), kind: LineKind::Message, from: "x".into(),
-                text: id.into(), msgid: Some(id.into()), highlight: false, reply_to: None, ts_iso: None,
+                text: id.into(), msgid: Some(id.into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
             });
         }
         app.active = ActiveBuffer { net: 0, buf: bi };
@@ -2001,7 +2048,7 @@ mod tests {
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
             app.networks[0].buffers[bi].push(Line {
                 time: String::new(), kind: LineKind::Message, from: "x".into(),
-                text: format!("m{i}"), msgid: Some(id.to_string()), highlight: false, reply_to: None, ts_iso: None,
+                text: format!("m{i}"), msgid: Some(id.to_string()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
             });
         }
         let buf = &mut app.networks[0].buffers[bi];
@@ -2029,11 +2076,11 @@ mod tests {
         let bi = app.networks[0].ensure_buffer("#c", BufferKind::Channel);
         app.networks[0].buffers[bi].push(Line {
             time: String::new(), kind: LineKind::Message, from: "alice".into(),
-            text: "older".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "older".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.networks[0].buffers[bi].push(Line {
             time: String::new(), kind: LineKind::Message, from: "bob".into(),
-            text: "newer".into(), msgid: Some("p2".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "newer".into(), msgid: Some("p2".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
         // Select the OLDER message, then type + Enter.
@@ -2499,6 +2546,7 @@ mod tests {
             kind: LineKind::Message,
             from: "bob".into(),
             ts_iso: Some("2026-01-01T10:00:00.000Z".into()),
+            fmt: Vec::new(),
             ..Line::system("yes, exactly")
         });
         buf.selection = Some("r1".into());

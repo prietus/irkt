@@ -11,6 +11,7 @@ use ratatui_image::{Resize, StatefulImage};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::*;
+use crate::format::{self, Fmt};
 use crate::images::{extract_urls, ImageState};
 use crate::theme::Theme;
 
@@ -728,20 +729,21 @@ fn render_reply_child(line: &Line, depth: usize, width: usize, t: &Theme) -> Vec
     if line.highlight {
         style = mention_style(style, t);
     }
-    let wrapped = wrap_text(&line.text, avail);
+    let wrapped = wrap_ranges(&line.text, avail);
     let cont = " ".repeat(prefix_len);
     let mut out = Vec::new();
-    for (i, seg) in wrapped.iter().enumerate() {
-        if i == 0 {
-            out.push(RLine::from(vec![
+    for (i, &seg) in wrapped.iter().enumerate() {
+        let mut spans = if i == 0 {
+            vec![
                 Span::raw(" ".repeat(indent)),
                 Span::styled(arrow.to_string(), Style::default().fg(t.dim)),
                 Span::styled(head.clone(), Style::default().fg(t.nick(&author)).add_modifier(Modifier::BOLD)),
-                Span::styled(seg.clone(), style),
-            ]));
+            ]
         } else {
-            out.push(RLine::from(vec![Span::raw(cont.clone()), Span::styled(seg.clone(), style)]));
-        }
+            vec![Span::raw(cont.clone())]
+        };
+        push_styled(&line.text, seg, &line.fmt, style, &mut spans);
+        out.push(RLine::from(spans));
     }
     if out.is_empty() {
         out.push(RLine::from(vec![
@@ -816,20 +818,20 @@ fn render_line(line: &Line, group: Option<&Line>, width: usize, t: &Theme) -> Ve
     };
 
     let avail = width.saturating_sub(prefix_len).max(8);
-    let wrapped = wrap_text(&line.text, avail);
+    let wrapped = wrap_ranges(&line.text, avail);
     let mut out = Vec::new();
     let pad = " ".repeat(prefix_len);
     let mut style = text_style;
     if line.highlight {
         style = mention_style(style, t);
     }
-    for (i, seg) in wrapped.iter().enumerate() {
+    for (i, &seg) in wrapped.iter().enumerate() {
         let mut spans: Vec<Span<'static>> = if i == 0 {
             gutter.clone()
         } else {
             vec![Span::raw(pad.clone())]
         };
-        spans.push(Span::styled(seg.clone(), style));
+        push_styled(&line.text, seg, &line.fmt, style, &mut spans);
         out.push(RLine::from(spans));
     }
     if out.is_empty() {
@@ -884,50 +886,91 @@ fn simple_system(time: &str, glyph: &str, color: Color, dim: Color) -> (Vec<Span
 
 /// Greedy word-wrap by display width, splitting over-long words.
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    wrap_ranges(text, width).into_iter().map(|(s, e)| text[s..e].to_string()).collect()
+}
+
+/// [`wrap_text`] as byte ranges into `text`. Every wrapped row is a contiguous
+/// slice of the original (the space at each break is simply left out), which
+/// is what lets formatting runs be mapped onto the rows.
+fn wrap_ranges(text: &str, width: usize) -> Vec<(usize, usize)> {
     if width == 0 {
-        return vec![text.to_string()];
+        return vec![(0, text.len())];
     }
     let mut lines = Vec::new();
-    let mut cur = String::new();
+    // The row being filled is `text[start..end]`; empty while `start == end`.
+    let (mut start, mut end) = (0, 0);
     let mut cur_w = 0;
+    let mut pos = 0;
     for word in text.split(' ') {
+        let (ws, we) = (pos, pos + word.len());
+        pos = we + 1;
         let ww = word.width();
         if ww > width {
             // Flush current, then hard-split the long word.
-            if !cur.is_empty() {
-                lines.push(std::mem::take(&mut cur));
+            if end > start {
+                lines.push((start, end));
             }
-            let mut chunk = String::new();
+            let mut cs = ws;
             let mut cw = 0;
-            for ch in word.chars() {
+            for (i, ch) in word.char_indices() {
                 let chw = ch.to_string().width();
                 if cw + chw > width {
-                    lines.push(std::mem::take(&mut chunk));
+                    lines.push((cs, ws + i));
+                    cs = ws + i;
                     cw = 0;
                 }
-                chunk.push(ch);
                 cw += chw;
             }
-            cur = chunk;
+            start = cs;
+            end = we;
             cur_w = cw;
             continue;
         }
-        let add = if cur.is_empty() { ww } else { ww + 1 };
+        let empty = end == start;
+        let add = if empty { ww } else { ww + 1 };
         if cur_w + add > width {
-            lines.push(std::mem::take(&mut cur));
-            cur.push_str(word);
+            lines.push((start, end));
+            start = ws;
+            end = we;
             cur_w = ww;
         } else {
-            if !cur.is_empty() {
-                cur.push(' ');
+            if empty {
+                start = ws;
+            } else {
                 cur_w += 1;
             }
-            cur.push_str(word);
+            end = we;
             cur_w += ww;
         }
     }
-    lines.push(cur);
+    lines.push((start, end));
     lines
+}
+
+/// Push `text[s..e]` as spans in `base` style, split wherever the line's mIRC
+/// formatting changes.
+fn push_styled(text: &str, (s, e): (usize, usize), fmt: &[(usize, Fmt)], base: Style, out: &mut Vec<Span<'static>>) {
+    if fmt.is_empty() || s == e {
+        out.push(Span::styled(text[s..e].to_string(), base));
+        return;
+    }
+    // Runs before `i` start at or before `s`; the last of them is in effect.
+    let mut i = fmt.partition_point(|(o, _)| *o <= s);
+    let mut cur = if i > 0 { fmt[i - 1].1 } else { Fmt::default() };
+    let mut at = s;
+    while at < e {
+        let next = fmt.get(i).map_or(e, |(o, _)| (*o).min(e));
+        if next > at {
+            out.push(Span::styled(text[at..next].to_string(), cur.apply(base)));
+            at = next;
+        }
+        if let Some((o, f)) = fmt.get(i)
+            && *o <= at
+        {
+            cur = *f;
+            i += 1;
+        }
+    }
 }
 
 /// Find clickable `#channel` and `http(s)://` tokens in an already-laid-out chat
@@ -1159,21 +1202,35 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App) -> (u16, u16) {
         spans.push(b);
     }
     spans.push(Span::styled(prompt, Style::default().fg(color)));
-    // The input itself, with misspelled words underlined in the "bad" color.
+    // The input itself: formatting codes show as one-cell markers with the
+    // text after them drawn as it will be sent, and misspelled words are
+    // underlined in the "bad" color.
     let misspelled = app.misspelled_ranges();
-    let mut at = 0usize;
-    for &(s, e) in &misspelled {
-        if s > at {
-            spans.push(Span::raw(app.input[at..s].to_string()));
+    for seg in format::segments(&app.input) {
+        if seg.code {
+            let shown: String = app.input[seg.range].chars().map(format::marker).collect();
+            spans.push(Span::styled(shown, Style::default().fg(t.dim).add_modifier(Modifier::REVERSED)));
+            continue;
         }
-        spans.push(Span::styled(
-            app.input[s..e].to_string(),
-            Style::default().fg(t.bad).add_modifier(Modifier::UNDERLINED),
-        ));
-        at = e;
-    }
-    if at < app.input.len() {
-        spans.push(Span::raw(app.input[at..].to_string()));
+        let base = seg.fmt.apply(Style::default());
+        let mut at = seg.range.start;
+        for &(s, e) in &misspelled {
+            let (s, e) = (s.max(at), e.min(seg.range.end));
+            if s >= e {
+                continue;
+            }
+            if s > at {
+                spans.push(Span::styled(app.input[at..s].to_string(), base));
+            }
+            spans.push(Span::styled(
+                app.input[s..e].to_string(),
+                base.fg(t.bad).add_modifier(Modifier::UNDERLINED),
+            ));
+            at = e;
+        }
+        if at < seg.range.end {
+            spans.push(Span::styled(app.input[at..seg.range.end].to_string(), base));
+        }
     }
     // Dim ghost-text completion shown after the cursor (cursor is at the end
     // whenever a ghost exists, so it trails the input).
@@ -1183,7 +1240,13 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App) -> (u16, u16) {
     f.render_widget(Paragraph::new(RLine::from(spans)), area);
     // Cursor position: badge + prompt width + display width of input up to cursor.
     let before = &app.input[..app.cursor.min(app.input.len())];
-    let cx = area.x + (badge_w + prompt_w + before.width()) as u16;
+    // A formatting code occupies the one cell its marker is drawn in.
+    let before_w: usize = before
+        .split(format::is_code)
+        .map(UnicodeWidthStr::width)
+        .sum::<usize>()
+        + before.matches(format::is_code).count();
+    let cx = area.x + (badge_w + prompt_w + before_w) as u16;
     let pos = (cx.min(area.x + area.width.saturating_sub(1)), area.y);
     f.set_cursor_position(pos);
     pos
@@ -1285,12 +1348,12 @@ mod render_tests {
         net.buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
             text: "are we still meeting at 3pm today?".into(),
-            msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None,
+            msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         net.buffers[bi].push(Line {
             time: "12:01".into(), kind: LineKind::Message, from: "bob".into(),
             text: "yes, see you then".into(),
-            msgid: Some("m2".into()), highlight: false, reply_to: Some("p1".into()), ts_iso: None,
+            msgid: Some("m2".into()), highlight: false, reply_to: Some("p1".into()), ts_iso: None, fmt: Vec::new(),
         });
         // Two people react to bob's reply with a heart, one with thumbs up.
         net.buffers[bi].add_reaction("m2".into(), "♥".into(), "carol".into(), None);
@@ -1329,11 +1392,11 @@ mod render_tests {
         let bi = net.ensure_buffer("#chan", BufferKind::Channel);
         net.buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "anyone around?".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "anyone around?".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         net.buffers[bi].push(Line {
             time: "12:01".into(), kind: LineKind::Message, from: "bob".into(),
-            text: "what's up".into(), msgid: Some("p2".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "what's up".into(), msgid: Some("p2".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         // Select alice's message (Alt+Up Alt+Up).
         net.buffers[bi].selection = Some("p1".into());
@@ -1364,7 +1427,7 @@ mod render_tests {
         let bi = app.networks[0].ensure_buffer("#chan", BufferKind::Channel);
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "selected line".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "selected line".into(), msgid: Some("p1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.networks[0].buffers[bi].selection = Some("p1".into());
         app.active = ActiveBuffer { net: 0, buf: bi };
@@ -1409,7 +1472,7 @@ mod render_tests {
         let bi = app.networks[0].ensure_buffer("#chan", BufferKind::Channel);
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "hi".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "hi".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
         app.show_members = false;
@@ -1443,11 +1506,11 @@ mod render_tests {
         // A message with a msgid (selectable) and one without (not selectable).
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "click me".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "click me".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.networks[0].buffers[bi].push(Line {
             time: "12:01".into(), kind: LineKind::System, from: "".into(),
-            text: "no msgid here".into(), msgid: None, highlight: false, reply_to: None, ts_iso: None,
+            text: "no msgid here".into(), msgid: None, highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
         app.show_members = false;
@@ -1563,7 +1626,7 @@ mod render_tests {
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "bob".into(),
             text: "agreed".into(), msgid: Some("r1".into()), highlight: false,
-            reply_to: Some("p0".into()), ts_iso: None,
+            reply_to: Some("p0".into()), ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
         app.show_members = false;
@@ -1671,7 +1734,7 @@ mod render_tests {
         ] {
             app.networks[0].buffers[bi].push(Line {
                 time: time.into(), kind: LineKind::Message, from: who.into(),
-                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None,
+                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
             });
         }
         app.active = ActiveBuffer { net: 0, buf: bi };
@@ -1698,6 +1761,96 @@ mod render_tests {
     }
 
     #[test]
+    fn real_server_messages_group_too() {
+        use crate::irc::{Event, MsgMeta};
+        let (img_tx, _r) = mpsc::channel(1);
+        std::mem::forget(_r);
+        let images = Images::new(Picker::from_fontsize((8, 16)), img_tx);
+        let mut app = App::new(AppConfig::default(), images);
+        let (out, _r2) = mpsc::channel(8);
+        std::mem::forget(_r2);
+        app.networks.push(Network::new(0, net_cfg(), out));
+        let bi = app.networks[0].ensure_buffer("#chan", BufferKind::Channel);
+        app.active = ActiveBuffer { net: 0, buf: bi };
+        for (i, txt) in ["uno", "dos", "tres"].iter().enumerate() {
+            app.apply_event(0, Event::Privmsg {
+                target: "#chan".into(), nick: "alice".into(), body: (*txt).into(),
+                meta: MsgMeta {
+                    server_time_hhmm: Some("14:05".into()),
+                    server_time_iso: Some(format!("2026-11-15T13:05:0{i}.000Z")),
+                    msgid: Some(format!("m{i}")),
+                    ..MsgMeta::default()
+                },
+            });
+        }
+        app.show_members = false;
+        app.show_sidebar = false;
+        let mut term = Terminal::new(TestBackend::new(60, 9)).unwrap();
+        term.draw(|f| { draw(f, &mut app); }).unwrap();
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+            .collect();
+        let n = rows.iter().filter(|r| r.contains("alice")).count();
+        assert_eq!(n, 1, "rows:\n{}", rows.join("\n"));
+    }
+
+    #[test]
+    fn mirc_formatting_is_drawn_and_survives_wrapping() {
+        let (img_tx, _r) = mpsc::channel(1);
+        std::mem::forget(_r);
+        let images = Images::new(Picker::from_fontsize((8, 16)), img_tx);
+        let mut app = App::new(AppConfig::default(), images);
+        let (out, _r2) = mpsc::channel(8);
+        std::mem::forget(_r2);
+        app.networks.push(Network::new(0, net_cfg(), out));
+        let bi = app.networks[0].ensure_buffer("#chan", BufferKind::Channel);
+        // Wide enough to wrap inside the bold stretch on a 30-column screen.
+        app.networks[0].buffers[bi].push(
+            Line {
+                kind: LineKind::Message,
+                from: "alice".into(),
+                time: "12:00".into(),
+                ..Line::system("plain \x02bold words that go on and wrap\x02 \x034,2red\x03 \x1ditalic")
+            }
+            .formatted(),
+        );
+        app.active = ActiveBuffer { net: 0, buf: bi };
+        app.show_members = false;
+        app.show_sidebar = false;
+        app.input = "a\x02b\x0304c".into();
+        app.cursor = app.input.len();
+        let mut term = Terminal::new(TestBackend::new(30, 10)).unwrap();
+        let mut cursor = None;
+        term.draw(|f| cursor = draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect())
+            .collect();
+        // The cell holding the first character of `needle`.
+        let cell = |needle: &str| {
+            let (y, row) = rows.iter().enumerate().find(|(_, r)| r.contains(needle)).expect(needle);
+            let x = row[..row.find(needle).unwrap()].chars().count();
+            buf[(x as u16, y as u16)].clone()
+        };
+        assert!(!rows.iter().any(|r| r.contains('\x02')), "codes are never drawn");
+        assert!(!cell("plain").modifier.contains(Modifier::BOLD));
+        assert!(cell("bold").modifier.contains(Modifier::BOLD));
+        assert!(cell("wrap").modifier.contains(Modifier::BOLD), "bold carries onto the wrapped row");
+        let red = cell("red");
+        assert_eq!((red.fg, red.bg), (Color::LightRed, Color::Blue));
+        assert!(!red.modifier.contains(Modifier::BOLD));
+        assert!(cell("italic").modifier.contains(Modifier::ITALIC));
+        // The composer shows each code as a marker and styles what follows.
+        let input_row = rows.iter().position(|r| r.contains("aBbC04c")).expect("composer markers");
+        let x0 = rows[input_row].find("aBbC04c").unwrap() as u16;
+        let c = &buf[(x0 + 6, input_row as u16)];
+        assert!(c.modifier.contains(Modifier::BOLD));
+        assert_eq!(c.fg, Color::LightRed);
+        assert_eq!(cursor, Some((x0 + 7, input_row as u16)), "cursor counts the markers");
+    }
+
+    #[test]
     fn ignored_lines_are_hidden_until_unignored() {
         let (img_tx, _r) = mpsc::channel(1);
         std::mem::forget(_r);
@@ -1710,7 +1863,7 @@ mod render_tests {
         for (who, txt) in [("alice", "visible line"), ("troll", "hidden line")] {
             app.networks[0].buffers[bi].push(Line {
                 time: "12:00".into(), kind: LineKind::Message, from: who.into(),
-                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None,
+                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
             });
         }
         app.active = ActiveBuffer { net: 0, buf: bi };
@@ -1745,7 +1898,7 @@ mod render_tests {
         for (time, who, txt) in [("12:00", "alice", "hi all"), ("12:01", "bob", "spam spam")] {
             app.networks[0].buffers[bi].push(Line {
                 time: time.into(), kind: LineKind::Message, from: who.into(),
-                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None,
+                text: txt.into(), msgid: None, highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
             });
         }
         app.active = ActiveBuffer { net: 0, buf: bi };
@@ -1821,7 +1974,7 @@ mod render_tests {
         let bi = app.networks[0].ensure_buffer("#chan", BufferKind::Channel);
         app.networks[0].buffers[bi].push(Line {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
-            text: "join #other now".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None,
+            text: "join #other now".into(), msgid: Some("m1".into()), highlight: false, reply_to: None, ts_iso: None, fmt: Vec::new(),
         });
         app.active = ActiveBuffer { net: 0, buf: bi };
         app.show_members = false;
@@ -1860,11 +2013,13 @@ mod render_tests {
             time: "12:00".into(), kind: LineKind::Message, from: "alice".into(),
             text: "old one".into(), msgid: Some("m1".into()), highlight: false, reply_to: None,
             ts_iso: Some("2026-01-01T09:00:00.000Z".into()),
+            fmt: Vec::new(),
         });
         app.networks[0].buffers[bi].push(Line {
             time: "12:05".into(), kind: LineKind::Message, from: "bob".into(),
             text: "brand new".into(), msgid: Some("m2".into()), highlight: false, reply_to: None,
             ts_iso: Some("2026-01-01T10:00:00.000Z".into()),
+            fmt: Vec::new(),
         });
         // We last read up to the first message.
         app.networks[0].buffers[bi].read_marker = Some("2026-01-01T09:00:00.000Z".into());

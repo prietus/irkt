@@ -1133,7 +1133,7 @@ fn accumulate_multiline_chunk(msg: &Message, batches: &mut HashMap<String, Batch
     info.chunks.push(MultilineChunk {
         target: target.clone(),
         nick,
-        body: strip_irc_formatting(&clean_body),
+        body: clean_body,
         is_action,
         concat,
         meta: chunk_meta,
@@ -1214,11 +1214,11 @@ fn translate(
     match msg.command {
         Command::PRIVMSG(target, body) => {
             if let Some(action) = unwrap_ctcp_action(&body) {
-                vec![Event::Action { target, nick, body: strip_irc_formatting(&action), meta }]
+                vec![Event::Action { target, nick, body: action, meta }]
             } else if is_ctcp_wrapped(&body) {
                 vec![]
             } else {
-                vec![Event::Privmsg { target, nick, body: strip_irc_formatting(&body), meta }]
+                vec![Event::Privmsg { target, nick, body, meta }]
             }
         }
         Command::JOIN(channel, account, realname) => {
@@ -1270,7 +1270,7 @@ fn translate(
         }
         Command::NOTICE(_, text) => match unwrap_ctcp_reply(&text) {
             Some((query, args)) => vec![Event::CtcpReply { from: nick, query, args }],
-            None => vec![Event::Notice { from: nick, text: strip_irc_formatting(&text), meta }],
+            None => vec![Event::Notice { from: nick, text, meta }],
         },
         Command::Response(code, args) => match code {
             // RPL_KEYVALUE <me> <target> <key> <vis> [<value>]: the answer to
@@ -1660,7 +1660,8 @@ fn is_ctcp_wrapped(body: &str) -> bool {
     body.starts_with('\x01') && body.len() >= 2 && body.ends_with('\x01')
 }
 
-/// Strip mIRC formatting + control codes we don't render.
+/// Strip mIRC formatting where it isn't rendered (topics). Message bodies
+/// keep theirs: the UI parses it with [`crate::format`].
 pub fn strip_irc_formatting(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();

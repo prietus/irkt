@@ -77,6 +77,8 @@ pub struct Line {
     /// read-marker separator and to pick the timestamp for an outgoing MARKREAD.
     /// `None` for locally-generated lines (our echoes, join/part/system churn).
     pub ts_iso: Option<String>,
+    /// mIRC formatting (bold, colors…) over `text`, which is kept plain.
+    pub fmt: crate::format::Runs,
 }
 
 impl Line {
@@ -90,7 +92,17 @@ impl Line {
             highlight: false,
             reply_to: None,
             ts_iso: None,
+            fmt: Vec::new(),
         }
+    }
+
+    /// Lift mIRC formatting codes out of `text` into `fmt`, for lines built
+    /// from raw wire text or from what the user typed.
+    pub fn formatted(mut self) -> Self {
+        let (plain, fmt) = crate::format::parse(&self.text);
+        self.text = plain;
+        self.fmt = fmt;
+        self
     }
 }
 

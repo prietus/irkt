@@ -2,6 +2,7 @@ mod app;
 mod config;
 mod dict;
 mod draw;
+mod format;
 mod images;
 mod irc;
 mod keys;
