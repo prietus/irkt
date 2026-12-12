@@ -132,6 +132,9 @@ async fn run(cfg: config::AppConfig) -> io::Result<()> {
         app.theme = theme::Theme::by_name(name);
     }
     // Likewise the /joins visibility toggle (sidecar) overrides config.toml.
+    if let Some(size) = saved.image_size {
+        app.image_size = size;
+    }
     if let Some(hide) = saved.hide_join_part {
         app.hide_join_part = hide;
     }

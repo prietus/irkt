@@ -22,6 +22,10 @@ pub struct AppConfig {
     /// Render inline images by default. Toggle live with `/images`.
     #[serde(default = "default_true")]
     pub inline_images: bool,
+    /// How large inline images are drawn: "small", "medium" or "large". Change
+    /// live with `/images <size>`.
+    #[serde(default)]
+    pub image_size: ImageSize,
     /// Render link preview cards (OpenGraph/title) by default. Toggle with `/unfurl`.
     #[serde(default = "default_true")]
     pub link_previews: bool,
@@ -42,6 +46,43 @@ pub struct AppConfig {
     /// File-upload backend (`/upload`).
     #[serde(default)]
     pub upload: UploadConfig,
+}
+
+/// The size inline images are drawn at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl ImageSize {
+    pub const NAMES: [&'static str; 3] = ["small", "medium", "large"];
+
+    pub fn by_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "small" => Some(Self::Small),
+            "medium" => Some(Self::Medium),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    /// The most columns and rows an image may take. A narrower chat pane or a
+    /// wide, short image uses less.
+    pub fn max_cells(self) -> (u16, u16) {
+        match self {
+            Self::Small => (30, 10),
+            Self::Medium => (60, 20),
+            Self::Large => (90, 30),
+        }
+    }
 }
 
 /// File-upload backend selection. When `use_custom` is false, uploads use the
@@ -243,6 +284,9 @@ pub mod state {
         /// Join/part/quit visibility toggled live with `/joins` (overrides config.toml).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hide_join_part: Option<bool>,
+        /// Inline image size set live with `/images <size>` (overrides config.toml).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub image_size: Option<super::ImageSize>,
         /// Desktop-notification toggle set live with `/notify` (overrides config.toml).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub notifications: Option<bool>,
@@ -308,6 +352,13 @@ pub mod state {
     pub fn save_theme(theme: &str) -> Result<(), String> {
         let mut st = load();
         st.theme = Some(theme.to_string());
+        store(&st)
+    }
+
+    /// Persist the inline image size without touching config.toml.
+    pub fn save_image_size(size: super::ImageSize) -> Result<(), String> {
+        let mut st = load();
+        st.image_size = Some(size);
         store(&st)
     }
 
@@ -465,6 +516,9 @@ channels = ["#rust"]
 # /dim add|del <nick>).
 # dimmed_nicks = ["chatty_bot"]
 # inline_images = true
+# How large inline images are drawn: "small", "medium" (default) or "large".
+# Change live with /images <size>.
+# image_size = "medium"
 # link_previews = true
 # Hide join/part/quit lines (toggle live with /joins). Nick changes are
 # always shown only for people who have spoken recently.
@@ -573,5 +627,26 @@ pub mod sts {
         file.policies
             .insert(host.to_ascii_lowercase(), StsPolicy { port, expires_at });
         store(&file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_size_parses_from_config_and_defaults_to_medium() {
+        #[derive(Deserialize)]
+        struct C {
+            #[serde(default)]
+            image_size: ImageSize,
+        }
+        assert_eq!(toml::from_str::<C>("").unwrap().image_size, ImageSize::Medium);
+        assert_eq!(toml::from_str::<C>("image_size = \"large\"").unwrap().image_size, ImageSize::Large);
+        assert!(toml::from_str::<C>("image_size = \"huge\"").is_err());
+        for name in ImageSize::NAMES {
+            assert_eq!(ImageSize::by_name(name).unwrap().name(), name);
+        }
+        assert!(ImageSize::Small.max_cells() < ImageSize::Large.max_cells());
     }
 }

@@ -25,7 +25,9 @@ the [`irc`](https://crates.io/crates/irc) protocol crate, and `tokio`.
 - **Inline images** — URLs in messages are fetched and classified by their
   `Content-Type` (not their file extension, so extension-less imgur/CDN links
   work). Images are drawn inline; the graphics protocol (Kitty, iTerm2, Sixel)
-  is auto-detected, falling back to unicode halfblocks. Toggle with `/images`.
+  is auto-detected, falling back to unicode halfblocks. Toggle with `/images`;
+  pick how large they are drawn with `/images small|medium|large` (or
+  `image_size` in the config).
 - **Link previews** — HTML pages become compact cards (OpenGraph / Twitter /
   `<title>` + host). Image-wrapper pages (paste sites) and `og:image`
   thumbnails are promoted to inline images. Toggle with `/unfurl`.

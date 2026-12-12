@@ -447,13 +447,27 @@ impl App {
                 }
             }
             "images" => {
+                // `/images small|medium|large` sets the size they're drawn at.
+                if let Some(size) = crate::config::ImageSize::by_name(rest) {
+                    self.image_size = size;
+                    match crate::config::state::save_image_size(size) {
+                        Ok(()) => self.set_status(format!("image size: {}", size.name())),
+                        Err(e) => self.set_status(format!("image size: {} (not saved: {e})", size.name())),
+                    }
+                    return;
+                }
+                if !matches!(rest, "" | "on" | "off") {
+                    let sizes = crate::config::ImageSize::NAMES.join("|");
+                    self.set_status(format!("usage: /images [on|off|{sizes}]"));
+                    return;
+                }
                 self.inline_images = match rest {
                     "on" => true,
                     "off" => false,
                     _ => !self.inline_images,
                 };
                 let s = if self.inline_images { "on" } else { "off" };
-                self.set_status(format!("inline images {s}"));
+                self.set_status(format!("inline images {s} (size: {})", self.image_size.name()));
             }
             "theme" => {
                 if rest.is_empty() {

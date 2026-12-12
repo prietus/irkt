@@ -177,8 +177,9 @@ impl Images {
     }
 
     /// Number of terminal rows an image of pixel size `w`×`h` needs when drawn
-    /// `cols` columns wide, given the detected font cell size.
-    pub fn rows_for(&self, w: u32, h: u32, cols: u16) -> u16 {
+    /// `cols` columns wide, given the detected font cell size. Never more than
+    /// `max_rows`: a taller image is fitted into that height instead.
+    pub fn rows_for(&self, w: u32, h: u32, cols: u16, max_rows: u16) -> u16 {
         let (cw, ch) = self.picker.font_size();
         if w == 0 || ch == 0 || cw == 0 {
             return 1;
@@ -186,7 +187,7 @@ impl Images {
         let disp_w_px = cols as f32 * cw as f32;
         let scale = disp_w_px / w as f32;
         let disp_h_px = h as f32 * scale;
-        ((disp_h_px / ch as f32).ceil() as u16).clamp(1, 20)
+        ((disp_h_px / ch as f32).ceil() as u16).clamp(1, max_rows.max(1))
     }
 }
 
@@ -823,9 +824,11 @@ mod tests {
         let imgs = Images::new(Picker::from_fontsize((10, 20)), tx);
         // 200x100 image over 40 cols: disp_w=400px, scale=2, disp_h=200px,
         // /20px-per-row = 10 rows.
-        assert_eq!(imgs.rows_for(200, 100, 40), 10);
+        assert_eq!(imgs.rows_for(200, 100, 40, 20), 10);
         // Square image is capped at 20 rows.
-        assert_eq!(imgs.rows_for(100, 100, 60), 20);
+        assert_eq!(imgs.rows_for(100, 100, 60, 20), 20);
+        // …or at whatever the chosen image size allows.
+        assert_eq!(imgs.rows_for(100, 100, 60, 10), 10);
     }
 
     /// Encode an `n`-frame GIF of size `w`×`h` for the animation-detection tests.

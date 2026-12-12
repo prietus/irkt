@@ -456,6 +456,7 @@ pub struct App {
     pub show_members: bool,
     pub show_sidebar: bool,
     pub inline_images: bool,
+    pub image_size: crate::config::ImageSize,
     pub link_previews: bool,
     /// Hide join/part/quit lines in channel buffers (toggle with `/joins`).
     pub hide_join_part: bool,
@@ -541,6 +542,7 @@ pub struct Completion {
 impl App {
     pub fn new(config: AppConfig, images: Images) -> Self {
         let inline_images = config.inline_images;
+        let image_size = config.image_size;
         let link_previews = config.link_previews;
         let hide_join_part = config.hide_join_part;
         let notifications = config.notifications;
@@ -564,6 +566,7 @@ impl App {
             show_members: true,
             show_sidebar: true,
             inline_images,
+            image_size,
             link_previews,
             hide_join_part,
             notifications,

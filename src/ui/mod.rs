@@ -15,8 +15,6 @@ use crate::format::{self, Fmt};
 use crate::images::{extract_urls, ImageState};
 use crate::theme::Theme;
 
-/// Max columns an inline image is drawn across.
-const IMAGE_MAX_COLS: u16 = 60;
 /// Left indent for inline images / card thumbnails, so they sit under the
 /// message body (matching the link-card text indent) rather than flush-left.
 const IMAGE_INDENT: u16 = 8;
@@ -240,7 +238,8 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
     let hide_join_part = app.hide_join_part;
     let dimmed = app.dimmed_nicks.clone();
     let ignored = app.ignored_nicks.clone();
-    let img_cols = (body.width).min(IMAGE_MAX_COLS).max(1);
+    let (max_cols, img_max_rows) = app.image_size.max_cells();
+    let img_cols = (body.width).min(max_cols).max(1);
 
     // First, ensure a fetch is in flight for any URL in this buffer. Whether
     // each turns out to be an image, a link card, or nothing is decided by its
@@ -317,6 +316,7 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
             theme: &app.theme,
             width,
             img_cols,
+            img_max_rows,
             inline,
             unfurl,
             images: &app.images,
@@ -541,6 +541,7 @@ struct RenderCtx<'a> {
     theme: &'a Theme,
     width: usize,
     img_cols: u16,
+    img_max_rows: u16,
     inline: bool,
     unfurl: bool,
     images: &'a crate::images::Images,
@@ -648,7 +649,7 @@ fn push_message(
                     | ImageState::Native { w, h, .. },
                 ) if ctx.inline =>
                 {
-                    let r = ctx.images.rows_for(*w, *h, ctx.img_cols);
+                    let r = ctx.images.rows_for(*w, *h, ctx.img_cols, ctx.img_max_rows);
                     let s = rows.len();
                     for _ in 0..r {
                         rows.push(RLine::from(""));
@@ -665,8 +666,7 @@ fn push_message(
                                 let cols = CARD_THUMB_COLS.min(ctx.img_cols);
                                 let r = ctx
                                     .images
-                                    .rows_for(*w, *h, cols)
-                                    .min(CARD_THUMB_MAX_ROWS);
+                                    .rows_for(*w, *h, cols, CARD_THUMB_MAX_ROWS);
                                 let s = rows.len();
                                 for _ in 0..r {
                                     rows.push(RLine::from(""));
