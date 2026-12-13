@@ -120,7 +120,7 @@ Add more `[[network]]` blocks to connect to multiple networks.
 ## Commands
 
 `/join /part /msg /query /me /nick /topic /whois /away /mode /kick /invite`
-`/raw /names /monitor (/buddy) /setname /close /server /images /unfurl /joins /notify /theme /lang /highlight /ignore /dim /mute /unmute /pin /unpin /upload /react /reply /redact /original /rawlog /profile /quit`
+`/raw /names /monitor (/buddy) /setname /close /server /images /unfurl /joins /notify /theme /lang /highlight /ignore /dim /mute /unmute /pin /unpin /upload /mpd /np /react /reply /redact /original /rawlog /profile /quit`
 
 `/mute [target]` silences a conversation's notifications and `/pin [target]`
 lists it first in the sidebar (both default to the current buffer). An
@@ -150,6 +150,16 @@ tint a line and bump its mention badge — e.g. `/highlight add irkt murmur`.
 With no argument it lists them; changes persist to `state.toml` and merge with
 any `highlight_keywords` in `config.toml`. Matching is case-insensitive and
 word-boundary (so `irkt` won't fire inside `quirkt`).
+
+`/mpd set master.local:6600` points irkt at an [MPD](https://www.musicpd.org)
+server (any server: `[password@]host[:port]` or `mpd://host:port`, remembered across sessions; or `mpd = "…"` in
+the config). `/mpd` then shows what it is playing, only to you, and `/mpd say`
+announces it to the current conversation as a `/me`.
+
+`/np` (and `/np say`) is the same for whatever you are listening with: on Linux
+it asks the running media player over MPRIS (Spotify, Firefox, VLC, mpv…) and
+falls back to the MPD server when none is playing. Elsewhere it is an alias of
+`/mpd`.
 
 `/upload <path>` uploads a file (FILEHOST or a custom uploader) and inserts
 its URL into the composer so you can add a caption before sending. The path

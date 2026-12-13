@@ -26,6 +26,10 @@ pub struct AppConfig {
     /// live with `/images <size>`.
     #[serde(default)]
     pub image_size: ImageSize,
+    /// The MPD server `/mpd` reports the current song of, as
+    /// `[password@]host[:port]`. Set live with `/mpd set <address>`.
+    #[serde(default)]
+    pub mpd: Option<String>,
     /// Render link preview cards (OpenGraph/title) by default. Toggle with `/unfurl`.
     #[serde(default = "default_true")]
     pub link_previews: bool,
@@ -284,6 +288,9 @@ pub mod state {
         /// Join/part/quit visibility toggled live with `/joins` (overrides config.toml).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hide_join_part: Option<bool>,
+        /// MPD server set live with `/mpd set` (overrides config.toml).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mpd: Option<String>,
         /// Inline image size set live with `/images <size>` (overrides config.toml).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub image_size: Option<super::ImageSize>,
@@ -352,6 +359,13 @@ pub mod state {
     pub fn save_theme(theme: &str) -> Result<(), String> {
         let mut st = load();
         st.theme = Some(theme.to_string());
+        store(&st)
+    }
+
+    /// Persist the `/mpd set` server address without touching config.toml.
+    pub fn save_mpd(addr: &str) -> Result<(), String> {
+        let mut st = load();
+        st.mpd = Some(addr.to_string());
         store(&st)
     }
 
@@ -520,6 +534,9 @@ channels = ["#rust"]
 # Change live with /images <size>.
 # image_size = "medium"
 # link_previews = true
+# MPD server for /mpd (now playing), as [password@]host[:port]. Set live with
+# /mpd set <address>.
+# mpd = "localhost:6600"
 # Hide join/part/quit lines (toggle live with /joins). Nick changes are
 # always shown only for people who have spoken recently.
 # hide_join_part = false

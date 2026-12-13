@@ -470,6 +470,10 @@ pub struct App {
     /// Channel an upload task reports its result back on. Set by `main` after
     /// construction; `None` in tests (uploads become no-ops).
     pub up_tx: Option<tokio::sync::mpsc::Sender<crate::upload::UploadMsg>>,
+    /// The MPD server `/mpd` asks, as `[password@]host[:port]`.
+    pub mpd_addr: Option<String>,
+    /// Channel a `/mpd` query reports back on; `None` in tests.
+    pub mpd_tx: Option<tokio::sync::mpsc::Sender<crate::mpd::MpdMsg>>,
     /// When true, the composer's next submission is an emoji reaction to the
     /// selected (or last) message rather than a normal message.
     pub react_mode: bool,
@@ -573,6 +577,8 @@ impl App {
             upload_cfg,
             uploading: false,
             up_tx: None,
+            mpd_addr: config.mpd.clone().filter(|a| !a.trim().is_empty()),
+            mpd_tx: None,
             react_mode: false,
             typing_throttle: None,
             status_msg: None,

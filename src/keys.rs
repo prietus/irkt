@@ -396,7 +396,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "op", "deop", "voice", "devoice", "ban", "unban",
     "invite", "raw", "ctcp", "names", "monitor", "buddy", "setname", "bot", "close", "clear", "clearall",
     "ns", "cs", "ms", "identify", "server", "images",
-    "unfurl", "joins", "notify", "theme", "lang", "highlight", "ignore", "dim", "upload", "react", "reply", "redact", "quit",
+    "unfurl", "joins", "notify", "theme", "lang", "highlight", "ignore", "dim", "upload", "mpd", "np", "react", "reply", "redact", "quit",
     "help",
 ];
 

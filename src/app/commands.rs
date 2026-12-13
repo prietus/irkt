@@ -498,6 +498,8 @@ impl App {
                 let s = if self.link_previews { "on" } else { "off" };
                 self.set_status(format!("link previews {s}"));
             }
+            "mpd" => self.cmd_mpd(rest, false),
+            "np" => self.cmd_mpd(rest, true),
             "upload" | "up" => {
                 if rest.is_empty() {
                     self.set_status("usage: /upload <path> — uploads a file and drops its URL in the composer");
@@ -665,7 +667,7 @@ impl App {
                     "commands: /join /part /cycle /msg /notice /query /me /nick /topic /whois /whowas \
                      /away /back /mode /kick /invite /raw /ctcp /names /monitor /setname /bot /close /clear \
                      /clearall /ns /cs /ms /identify /server /images /unfurl /joins /notify /theme /lang \
-                     /highlight /ignore /dim /upload /react /reply /redact /quit",
+                     /highlight /ignore /dim /upload /mpd /np /react /reply /redact /quit",
                 ));
                 self.active = ActiveBuffer { net: ni, buf: 0 };
             }
@@ -673,6 +675,76 @@ impl App {
                 self.set_status(format!("unknown command: /{other}"));
             }
         }
+    }
+
+    /// `/mpd` shows what the MPD server is playing, `/mpd say` announces it to
+    /// the current conversation, and `/mpd set <[password@]host[:port]>`
+    /// chooses the server (saved to `state.toml`). `/np` (`any`) is the same
+    /// but asks a running MPRIS player first, where there is such a thing.
+    fn cmd_mpd(&mut self, rest: &str, any: bool) {
+        let (sub, arg) = match rest.split_once(char::is_whitespace) {
+            Some((s, a)) => (s, a.trim()),
+            None => (rest, ""),
+        };
+        let say = match sub {
+            "" => false,
+            "say" => true,
+            "set" => {
+                if crate::mpd::parse_addr(arg).is_none() {
+                    self.set_status("usage: /mpd set <[password@]host[:port]>");
+                    return;
+                }
+                self.mpd_addr = Some(arg.to_string());
+                // Never echo a password back onto the screen.
+                let shown = arg.rsplit_once('@').map_or(arg, |(_, h)| h);
+                match crate::config::state::save_mpd(arg) {
+                    Ok(()) => self.set_status(format!("mpd server: {shown}")),
+                    Err(e) => self.set_status(format!("mpd server: {shown} (not saved: {e})")),
+                }
+                return;
+            }
+            _ => {
+                self.set_status("usage: /mpd [say] | /mpd set <[password@]host[:port]>");
+                return;
+            }
+        };
+        let source = match self.mpd_addr.clone() {
+            Some(addr) if !any => crate::mpd::Source::Mpd(addr),
+            addr if any && (addr.is_some() || crate::mpd::HAS_MPRIS) => crate::mpd::Source::Any(addr),
+            _ => {
+                self.set_status("no MPD server yet: /mpd set <host:port>");
+                return;
+            }
+        };
+        if say && matches!(self.active_buffer().map(|b| b.kind), Some(BufferKind::Status) | None) {
+            self.set_status("nowhere to say it: this is the status buffer");
+            return;
+        }
+        let Some(tx) = self.mpd_tx.clone() else {
+            return; // headless/tests: no result channel wired up
+        };
+        crate::mpd::spawn(tx, self.active.net, self.active.buf, say, source);
+    }
+
+    /// Apply a `/mpd` answer: show it, or for `/mpd say` send it as an action
+    /// (only if the conversation it was asked in is still the one on screen).
+    pub fn on_mpd_finished(&mut self, msg: crate::mpd::MpdMsg) {
+        let text = match msg.result {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_status(format!("mpd: {e}"));
+                return;
+            }
+        };
+        let here = self.active.net == msg.net && self.active.buf == msg.buf;
+        if msg.say && here && text != crate::mpd::NOTHING {
+            self.run_command(&format!("me is listening to {text}"));
+            return;
+        }
+        if let Some(b) = self.networks.get_mut(msg.net).and_then(|n| n.buffers.get_mut(msg.buf)) {
+            b.push(Line::system(format!("♪ {text}")));
+        }
+        self.set_status(format!("♪ {text}"));
     }
 
     /// `/highlight [add|del|clear] <word>...` — manage the words (besides your

@@ -6,6 +6,9 @@ mod format;
 mod images;
 mod irc;
 mod keys;
+mod mpd;
+#[cfg(target_os = "linux")]
+mod mpris;
 mod notify;
 mod spell;
 mod theme;
@@ -96,6 +99,7 @@ enum Tick {
     Irc(usize, IrcEvent),
     Image(ImageMsg),
     Upload(upload::UploadMsg),
+    Mpd(mpd::MpdMsg),
     /// Periodic wake-up so time-based UI state (e.g. expiring a stale
     /// `… is typing` indicator) gets reaped even when nothing else happens.
     Tock,
@@ -121,6 +125,8 @@ async fn run(cfg: config::AppConfig) -> io::Result<()> {
     let images = Images::new(picker, img_tx);
     // Channel uploads report their result back on, bridged into the Tick loop.
     let (up_tx, mut up_rx) = mpsc::channel::<upload::UploadMsg>(16);
+    // Likewise `/mpd` now-playing answers.
+    let (mpd_tx, mut mpd_rx) = mpsc::channel::<mpd::MpdMsg>(4);
 
     // Buddy lists modified live via /monitor are stored in a sidecar so the
     // user's config.toml is never rewritten. Merge them back in here.
@@ -143,6 +149,11 @@ async fn run(cfg: config::AppConfig) -> io::Result<()> {
         app.notifications = on;
     }
     app.up_tx = Some(up_tx);
+    app.mpd_tx = Some(mpd_tx);
+    // An MPD address set live with /mpd set (sidecar) overrides config.toml.
+    if saved.mpd.is_some() {
+        app.mpd_addr = saved.mpd.clone();
+    }
     // Per-channel languages chosen with /lang (sidecar) drive spell-check and
     // dictionary autocomplete. The dictionaries themselves are loaded lazily
     // off disk (hunspell .dic/.aff); both maps are empty when none are present.
@@ -236,6 +247,17 @@ async fn run(cfg: config::AppConfig) -> io::Result<()> {
         });
     }
 
+    // Forward /mpd answers into the unified channel.
+    {
+        let tx = tick_tx.clone();
+        tokio::spawn(async move {
+            while let Some(msg) = mpd_rx.recv().await {
+                if tx.send(Tick::Mpd(msg)).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
     // Forward upload results into the unified channel.
     {
         let tx = tick_tx.clone();
@@ -371,6 +393,10 @@ async fn run(cfg: config::AppConfig) -> io::Result<()> {
                 }
                 Tick::Upload(msg) => {
                     app.on_upload_finished(msg);
+                    need_redraw = true;
+                }
+                Tick::Mpd(msg) => {
+                    app.on_mpd_finished(msg);
                     need_redraw = true;
                 }
                 Tick::Tock => need_redraw |= app.expire_typing(),
